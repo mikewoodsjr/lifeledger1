@@ -1,0 +1,1000 @@
+import React, { useEffect, useState } from "react";																									
+																									
+/**																									
+																									
+LifeLedger - Single-file React prototype																									
+Designed to be dropped into a StackBlitz/CRA/Vite React project as App.jsx																									
+Uses Tailwind CSS classes for styling (assumes Tailwind is installed in the host project)																									
+Provides a playable prototype of the financial education game mechanics:																									
+Avatar customization, jobs, housing, bills, random events, risk meter, XP/levels																									
+How to run in StackBlitz:																									
+Create a new React project (Vite + React or Create React App).																									
+Add Tailwind CSS to the project (StackBlitz templates often have Tailwind option).																									
+Replace src/App.jsx with this file. Start the dev server. */																									
+																									
+// Utility helpers const clamp = (v, a, b) => Math.max(a, Math.min(b, v)); const formatMoney = (n) => $${n.toLocaleString(undefined, { maximumFractionDigits: 0 })};																									
+																									
+// Sample data const JOBS = [ { id: "j1", title: "Barista", salary: 1500, stress: 2, time: 20, xp: 20 }, { id: "j2", title: "Retail Associate", salary: 2000, stress: 3, time: 30, xp: 30 }, { id: "j3", title: "Junior Developer", salary: 4500, stress: 4, time: 40, xp: 80, unlockLevel: 3 }, { id: "j4", title: "Freelancer (Gig)", salary: 1200, stress: 1, time: 10, xp: 15 }, ];																									
+																									
+const ITEMS = [ { id: "i1", name: "Casual Tee", type: "clothing", price: 30, rarity: "common" }, { id: "i2", name: "Stylish Jacket", type: "clothing", price: 400, rarity: "rare" }, { id: "i3", name: "Budget Car", type: "car", price: 6000, monthly: 250 }, { id: "i4", name: "Luxury Watch", type: "accessory", price: 2000 }, { id: "i5", name: "Starter Home", type: "home", price: 60000, mortgageMonthly: 800 }, ];																									
+																									
+const EVENTS = [ { id: "e1", title: "Flat Tire", cost: 200, severity: "minor" }, { id: "e2", title: "Roof Leak", cost: 2200, severity: "major" }, { id: "e3", title: "Medical Bill", cost: 1500, severity: "major" }, { id: "e4", title: "Found Cash", cost: -100, severity: "minor" }, ];																									
+																									
+// Level XP thresholds const LEVEL_XP = [0, 100, 300, 700, 1300, 2100, 3100, 4300, 5700, 7300, 9100];																									
+																									
+export default function App() { // Core player state const [player, setPlayer] = useState(() => { const saved = localStorage.getItem("lifeledger_player_v1"); if (saved) return JSON.parse(saved); return { name: "Player", level: 1, xp: 0, coins: 200, // liquid cash credits: 0, // premium savingsPoints: 0, incomeMonthly: 0, expensesMonthly: 0, debt: 0, happiness: 80, stress: 10, inventory: [], job: null, home: null, car: null, netWorthHistory: [], }; });																									
+																									
+const [time, setTime] = useState({ month: 1, year: 2025 }); const [messageLog, setMessageLog] = useState([]); const [currentEvent, setCurrentEvent] = useState(null); const [selectedTab, setSelectedTab] = useState("dashboard");																									
+																									
+// Persist player state useEffect(() => { localStorage.setItem("lifeledger_player_v1", JSON.stringify(player)); }, [player]);																									
+																									
+// Helpers const addMessage = (msg) => setMessageLog((m) => [msg, ...m].slice(0, 50));																									
+																									
+const addXP = (amount) => { setPlayer((p) => { let xp = p.xp + amount; let lvl = p.level; while (lvl < LEVEL_XP.length - 1 && xp >= LEVEL_XP[lvl]) { xp -= LEVEL_XP[lvl]; lvl += 1; addMessage(Leveled up! Welcome to Level ${lvl}); } return { ...p, xp, level: lvl }; }); };																									
+																									
+const monthlyNetWorth = (p) => { const assets = p.coins + (p.home ? p.home.price * 0.8 : 0) + (p.car ? p.car.price * 0.5 : 0); return assets - p.debt; };																									
+																									
+// Simulate daily/monthly loop: advance month const advanceMonth = (months = 1) => { setTime((t) => ({ month: ((t.month - 1 + months) % 12) + 1, year: t.year + Math.floor((t.month - 1 + months) / 12) }));																									
+																									
+// pay monthly income and expenses																									
+setPlayer((p) => {																									
+let coins = p.coins + (p.job ? p.job.salary : p.incomeMonthly);																									
+let expenses = 0;																									
+// bills: base 600 + home mortgage + car monthly																									
+expenses += 600;																									
+if (p.home && p.home.mortgageMonthly) expenses += p.home.mortgageMonthly;																									
+if (p.car && p.car.monthly) expenses += p.car.monthly;																									
+const paid = Math.min(coins, expenses);																									
+coins -= paid;																									
+let debt = p.debt;																									
+if (paid < expenses) {																									
+const unpaid = expenses - paid;																									
+debt += unpaid; // go to debt																									
+addMessage(`You couldn't cover ${formatMoney(unpaid)} in bills — it became debt.`);																									
+}																									
+// random event chance																									
+if (Math.random() < 0.35) {																									
+const e = EVENTS[Math.floor(Math.random() * EVENTS.length)];																									
+setCurrentEvent({ ...e });																									
+}																									
+// XP for surviving month																									
+addXP(30);																									
+const newPlayer = { ...p, coins, debt, expensesMonthly: expenses, netWorthHistory: [...p.netWorthHistory, monthlyNetWorth({ ...p, coins, debt })].slice(-12) };																									
+return newPlayer;																									
+});																									
+																									
+};																									
+																									
+// Buy item (clothes, car, home) const buyItem = (item) => { setPlayer((p) => { // Risk calculation: percent of monthly income or cash const cash = p.coins; const income = p.job ? p.job.salary : p.incomeMonthly || 1000; const cost = item.price || 0; const percentIncome = Math.round((cost / Math.max(1, income)) * 100);																									
+																									
+// If cost > cash and it's not mortgageable, warn and block																									
+if (cost > cash && item.mortgageMonthly == null && item.monthly == null) {																									
+addMessage("Not enough cash to buy this outright.");																									
+return p;																									
+}																									
+// Apply purchase logic by type																									
+let newP = { ...p };																									
+if (item.type === "clothing" || item.type === "accessory") {																									
+newP.coins = newP.coins - cost;																									
+newP.inventory = [...newP.inventory, item];																									
+addMessage(`Bought ${item.name} for ${formatMoney(cost)}.`);																									
+// small XP and happiness boost																									
+addXP(10);																									
+newP.happiness = clamp(newP.happiness + 5, 0, 100);																									
+} else if (item.type === "car") {																									
+// Simple financing: pay monthly if can't afford																									
+if (cost > newP.coins) {																									
+// take loan for remaining																									
+const loan = cost - newP.coins;																									
+newP.debt += loan;																									
+newP.coins = 0;																									
+newP.car = { ...item };																									
+newP.car.monthly = item.monthly || Math.round(loan / 60);																									
+addMessage(`You financed the ${item.name}. Monthly payment: ${formatMoney(newP.car.monthly)}.`);																									
+} else {																									
+newP.coins -= cost;																									
+newP.car = { ...item };																									
+addMessage(`You bought a ${item.name}.`);																									
+}																									
+addXP(20);																									
+} else if (item.type === "home") {																									
+// mortgage simulation																									
+if (cost > newP.coins) {																									
+const down = Math.round(Math.min(newP.coins, cost * 0.2));																									
+const loan = cost - down;																									
+newP.coins -= down;																									
+newP.debt += loan;																									
+newP.home = { ...item };																									
+newP.home.mortgageMonthly = item.mortgageMonthly || Math.round(loan / 360);																									
+addMessage(`Bought ${item.name} with mortgage. Down: ${formatMoney(down)}. Monthly: ${formatMoney(newP.home.mortgageMonthly)}.`);																									
+} else {																									
+newP.coins -= cost;																									
+newP.home = { ...item };																									
+addMessage(`Bought ${item.name} outright!`);																									
+}																									
+addXP(50);																									
+}																									
+return newP;																									
+});																									
+																									
+};																									
+																									
+// Handle event resolution const resolveEvent = (choice) => { // choice: payNow | delay | insurance if (!currentEvent) return; setPlayer((p) => { let newP = { ...p }; if (choice === "payNow") { const cost = Math.max(0, currentEvent.cost); const paid = Math.min(newP.coins, cost); newP.coins -= paid; if (paid < cost) { newP.debt += cost - paid; addMessage(You paid ${formatMoney(paid)} and added ${formatMoney(cost - paid)} to debt.); } else { addMessage(You paid ${formatMoney(cost)} to fix: ${currentEvent.title}.); } addXP(15); } else if (choice === "delay") { // delaying increases future repair cost and reduces happiness newP.happiness = clamp(newP.happiness - 10, 0, 100); const add = Math.round(Math.abs(currentEvent.cost) * 0.6); newP.debt += add; addMessage(You delayed ${currentEvent.title}. Consequences added ${formatMoney(add)} to debt.); addXP(5); } else if (choice === "insurance") { // simulate if insurance reduces cost const covered = Math.round(Math.abs(currentEvent.cost) * 0.75); const pay = Math.max(0, currentEvent.cost - covered); const paid = Math.min(newP.coins, pay); newP.coins -= paid; if (paid < pay) newP.debt += pay - paid; addMessage(Insurance covered ${formatMoney(covered)}. You paid ${formatMoney(pay)}.); addXP(10); } return newP; }); setCurrentEvent(null); };																									
+																									
+// Apply for job const applyJob = (job) => { setPlayer((p) => { // simple interview mini-game random pass const success = Math.random() < 0.9; // high chance for demo if (!success) { addMessage("Interview didn't go well. Try again later."); return p; } addMessage(Hired as ${job.title}! Monthly income +${formatMoney(job.salary)}.); addXP(job.xp || 10); return { ...p, job }; }); };																									
+																									
+// Risk meter calculation (returns 'green' | 'yellow' | 'red' and explanation) const riskForPurchase = (playerState, item) => { const income = playerState.job ? playerState.job.salary : playerState.incomeMonthly || 1000; const cash = playerState.coins; const price = item.price || 0; const percentIncome = (price / Math.max(1, income)) * 100;																									
+																									
+if (percentIncome <= 5 && price <= cash) return { zone: "green", note: "Affordable relative to your income and cash." };																									
+if (percentIncome <= 20) return { zone: "yellow", note: "This will strain your monthly budget — consider saving more first." };																									
+return { zone: "red", note: "High risk: this purchase could push you into debt or stop you building emergency savings." };																									
+																									
+};																									
+																									
+// Quick UI components const RiskBadge = ({ zone }) => { const map = { green: "bg-green-400", yellow: "bg-yellow-400", red: "bg-red-400" }; return <span className={px-2 py-1 rounded text-white ${map[zone]}}>{zone.toUpperCase()}; };																									
+																									
+// Small action: deposit to savings const depositSavings = (amt) => { setPlayer((p) => { const take = Math.min(p.coins, amt); if (take <= 0) return p; addMessage(Deposited ${formatMoney(take)} to savings.); addXP(8); return { ...p, coins: p.coins - take, savingsPoints: p.savingsPoints + Math.round(take / 10) }; }); };																									
+																									
+// Pay debt const payDebt = (amt) => { setPlayer((p) => { const pay = Math.min(p.coins, amt, p.debt); if (pay <= 0) { addMessage("No debt to pay or not enough cash."); return p; } addMessage(Paid ${formatMoney(pay)} toward debt.); addXP(12); return { ...p, coins: p.coins - pay, debt: p.debt - pay }; }); };																									
+																									
+// Simple reset const resetGame = () => { if (!confirm("Reset game? This will erase progress.")) return; localStorage.removeItem("lifeledger_player_v1"); window.location.reload(); };																									
+																									
+// Derived values const levelXPNext = LEVEL_XP[player.level] || LEVEL_XP[LEVEL_XP.length - 1]; const levelXPCurrent = player.xp; const netWorth = monthlyNetWorth(player);																									
+																									
+return (																									
+																									
+{/* Left Column - Player Card */}																									
+{player.name[0]}																									
+{player.name}																									
+Level {player.level}																									
+																									
+<div className="mt-4">																									
+<div className="text-sm text-slate-300">XP</div>																									
+<div className="w-full bg-slate-700 rounded h-3 mt-1 overflow-hidden">																									
+<div className="h-3 bg-indigo-500" style={{ width: `${clamp((levelXPCurrent / Math.max(1, levelXPNext)) * 100, 0, 100)}%` }} />																									
+</div>																									
+<div className="flex justify-between text-xs mt-1 text-slate-400">																									
+<div>{player.xp} XP</div>																									
+<div>{levelXPNext} next</div>																									
+</div>																									
+</div>																									
+<div className="mt-4 grid grid-cols-2 gap-2 text-sm">																									
+<div className="bg-slate-700 p-2 rounded">																									
+<div className="text-slate-300">Coins</div>																									
+<div className="font-bold text-lg">{formatMoney(player.coins)}</div>																									
+</div>																									
+<div className="bg-slate-700 p-2 rounded">																									
+<div className="text-slate-300">Debt</div>																									
+<div className="font-bold text-lg">{formatMoney(player.debt)}</div>																									
+</div>																									
+<div className="bg-slate-700 p-2 rounded">																									
+<div className="text-slate-300">Savings Pts</div>																									
+<div className="font-bold text-lg">{player.savingsPoints}</div>																									
+</div>																									
+<div className="bg-slate-700 p-2 rounded">																									
+<div className="text-slate-300">Happiness</div>																									
+<div className="font-bold text-lg">{player.happiness}%</div>																									
+</div>																									
+</div>																									
+<div className="mt-4 flex gap-2">																									
+<button className="flex-1 bg-indigo-600 hover:bg-indigo-700 p-2 rounded" onClick={() => advanceMonth(1)}>																									
+Advance Month																									
+</button>																									
+<button className="bg-slate-700 p-2 rounded" onClick={resetGame}>Reset</button>																									
+</div>																									
+<div className="mt-4 text-xs text-slate-400">																									
+<div>Time: {time.month}/{time.year}</div>																									
+<div>Net Worth: {formatMoney(netWorth)}</div>																									
+<div>Job: {player.job ? player.job.title : "Unemployed"}</div>																									
+</div>																									
+</div>																									
+{/* Middle Column - Main Tabs */}																									
+<div className="md:col-span-2 bg-slate-800 p-4 rounded-2xl shadow-lg">																									
+<div className="flex gap-2 items-center">																									
+<Tab label="dashboard" selected={selectedTab} onClick={setSelectedTab} />																									
+<Tab label="jobs" selected={selectedTab} onClick={setSelectedTab} />																									
+<Tab label="store" selected={selectedTab} onClick={setSelectedTab} />																									
+<Tab label="events" selected={selectedTab} onClick={setSelectedTab} />																									
+<Tab label="invest" selected={selectedTab} onClick={setSelectedTab} />																									
+<div className="ml-auto text-slate-400">Click items to see Risk Meter badge</div>																									
+</div>																									
+<div className="mt-4">																									
+{selectedTab === "dashboard" && (																									
+<DashboardTab player={player} addMessage={addMessage} addXP={addXP} depositSavings={depositSavings} payDebt={payDebt} />																									
+)}																									
+{selectedTab === "jobs" && (																									
+<JobsTab jobs={JOBS} player={player} applyJob={applyJob} />																									
+)}																									
+{selectedTab === "store" && (																									
+<StoreTab items={ITEMS} player={player} buyItem={buyItem} riskForPurchase={riskForPurchase} />																									
+)}																									
+{selectedTab === "events" && (																									
+<EventsTab currentEvent={currentEvent} resolveEvent={resolveEvent} />																									
+)}																									
+{selectedTab === "invest" && (																									
+<InvestTab player={player} addMessage={addMessage} addXP={addXP} />																									
+)}																									
+</div>																									
+</div>																									
+{/* Right Column - Messages & Log */}																									
+<div className="md:col-span-3 bg-slate-900 p-4 rounded-2xl shadow-lg mt-4 md:mt-0">																									
+<div className="flex justify-between items-center">																									
+<div className="text-lg font-bold">Activity Log</div>																									
+<div className="text-sm text-slate-400">Newest at top</div>																									
+</div>																									
+<div className="mt-3 space-y-2 max-h-64 overflow-auto">																									
+{messageLog.length === 0 && <div className="text-slate-400">No activity yet — do something!</div>}																									
+{messageLog.map((m, i) => (																									
+<div key={i} className="bg-slate-800 p-2 rounded">{m}</div>																									
+))}																									
+</div>																									
+</div>																									
+</div>																									
+</div>																									
+																									
+); }																									
+																									
+function Tab({ label, selected, onClick }) { const isSel = selected === label; return ( <button onClick={() => onClick(label)} className={px-3 py-1 rounded ${isSel ? "bg-indigo-600" : "bg-slate-700 hover:bg-slate-600"}}> {label.toUpperCase()}  ); }																									
+																									
+function DashboardTab({ player, depositSavings, payDebt }) { return (																									
+																									
+Overview																									
+Manage your money: Earn, Budget, Save, and React to events.																									
+																									
+<div className="mt-4 grid grid-cols-3 gap-2">																									
+<div className="p-2 bg-slate-800 rounded">																									
+<div className="text-slate-300 text-xs">Monthly Income</div>																									
+<div className="text-xl font-bold">{formatMoney(player.job ? player.job.salary : player.incomeMonthly)}</div>																									
+</div>																									
+<div className="p-2 bg-slate-800 rounded">																									
+<div className="text-slate-300 text-xs">Monthly Expenses (est)</div>																									
+<div className="text-xl font-bold">{formatMoney(player.expensesMonthly || 0)}</div>																									
+</div>																									
+<div className="p-2 bg-slate-800 rounded">																									
+<div className="text-slate-300 text-xs">Net Worth</div>																									
+<div className="text-xl font-bold">{formatMoney(player.coins + (player.home ? player.home.price * 0.8 : 0) - player.debt)}</div>																									
+</div>																									
+</div>																									
+<div className="mt-4 flex gap-2">																									
+<button className="bg-emerald-600 px-3 py-2 rounded" onClick={() => depositSavings(50)}>Deposit $50</button>																									
+<button className="bg-indigo-600 px-3 py-2 rounded" onClick={() => payDebt(100)}>Pay $100 Debt</button>																									
+</div>																									
+</div>																									
+<div className="bg-slate-700 p-4 rounded">																									
+<h3 className="text-lg font-bold">Quick Tips</h3>																									
+<ul className="mt-2 text-sm text-slate-300 space-y-2">																									
+<li>Build a 3–6 month emergency fund.</li>																									
+<li>Keep debt payments under 20% of income.</li>																									
+<li>Diversify investments over time.</li>																									
+</ul>																									
+</div>																									
+</div>																									
+																									
+); }																									
+																									
+function JobsTab({ jobs, player, applyJob }) { return (																									
+																									
+{jobs.map((j) => { const locked = j.unlockLevel && player.level < j.unlockLevel; return (																									
+{j.title}																									
+Salary: {formatMoney(j.salary)} / month																									
+Stress: {j.stress}																									
+Time: {j.time} hrs/wk																									
+<button className={px-3 py-1 rounded ${locked ? 'bg-slate-600' : 'bg-indigo-600'}} onClick={() => !locked && applyJob(j)} disabled={locked}> Apply  {locked &&																									
+Unlock at level {j.unlockLevel}																									
+}																									
+); })}																									
+); }																									
+																									
+function StoreTab({ items, player, buyItem, riskForPurchase }) { return (																									
+																									
+{items.map((it) => { const risk = riskForPurchase(player, it); return (																									
+{it.name}																									
+{it.type}																									
+{formatMoney(it.price)}																									
+{it.monthly &&																									
+{formatMoney(it.monthly)}/mo																									
+}																									
+{it.rarity || 'standard'}																									
+<button className="px-3 py-1 rounded bg-emerald-600" onClick={() => buyItem(it)}>Buy																									
+{risk.note}																									
+); })}																									
+); }																									
+																									
+function EventsTab({ currentEvent, resolveEvent }) { if (!currentEvent) return																									
+																									
+No current events. Advance time to trigger life events.																									
+; return (																									
+Event: {currentEvent.title}																									
+Severity: {currentEvent.severity}																									
+Cost: {formatMoney(Math.abs(currentEvent.cost))}																									
+<button className="bg-emerald-600 px-3 py-2 rounded" onClick={() => resolveEvent('payNow')}>Pay Now <button className="bg-yellow-500 px-3 py-2 rounded" onClick={() => resolveEvent('insurance')}>Use Insurance <button className="bg-red-600 px-3 py-2 rounded" onClick={() => resolveEvent('delay')}>Delay Repair																									
+); }																									
+																									
+function InvestTab({ player, addMessage, addXP }) { const [alloc, setAlloc] = useState({ stocks: 50, savings: 30, realEstate: 20 }); useEffect(() => { // normalize const sum = alloc.stocks + alloc.savings + alloc.realEstate; if (sum !== 100) { const factor = 100 / sum; setAlloc({ stocks: Math.round(alloc.stocks * factor), savings: Math.round(alloc.savings * factor), realEstate: Math.round(alloc.realEstate * factor) }); } }, []);																									
+																									
+const simulateInvest = () => { addMessage(Invested according to allocation: Stocks ${alloc.stocks}%, Savings ${alloc.savings}%, RE ${alloc.realEstate}%); addXP(20); };																									
+																									
+return (																									
+																									
+Investing																									
+Drag sliders to allocate your monthly savings into different buckets. This demo does not connect to live markets.																									
+																									
+<div className="mt-4 space-y-2">																									
+<Slider label="Stocks" value={alloc.stocks} onChange={(v) => setAlloc((a) => ({ ...a, stocks: v }))} />																									
+<Slider label="Savings (safe)" value={alloc.savings} onChange={(v) => setAlloc((a) => ({ ...a, savings: v }))} />																									
+<Slider label="Real Estate" value={alloc.realEstate} onChange={(v) => setAlloc((a) => ({ ...a, realEstate: v }))} />																									
+</div>																									
+<div className="mt-4">																									
+<button className="bg-indigo-600 px-3 py-2 rounded" onClick={simulateInvest}>Allocate & Simulate</button>																									
+</div>																									
+</div>																									
+																									
+); }																									
+																									
+function Slider({ label, value, onChange }) { return (																									
+																									
+{label}																									
+{value}%																									
+<input type="range" min={0} max={100} value={value} onChange={(e) => onChange(Number(e.target.value))} className="w-full" />																									
+); }																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
+																									
